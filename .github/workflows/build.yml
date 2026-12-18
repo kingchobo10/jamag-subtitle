@@ -10,13 +10,26 @@ on:
         type: string
         default: 'ubuntu-latest'
 permissions:
-  contents: write
+  contents: read
 jobs:
   build:
     runs-on: ${{ github.event_name == 'workflow_dispatch' && inputs.runner || 'ubuntu-latest' }}
     timeout-minutes: 350
     steps:
       - uses: actions/checkout@v5
+      - name: Normalize shell permissions
+        run: |
+          set -euo pipefail
+          git ls-files -s '*.sh' || true
+          chmod +x ./*.sh
+          find . -mindepth 2 -type f -name '*.sh' -not -path './.git/*' -not -path './vanadium/*' -exec chmod +x {} +
+          test -x build.sh
+          bash -n build.sh
+      - name: Preflight
+        run: |
+          test -f build.sh
+          test -f common.sh
+          df -h; free -m; nproc
       - name: Free disk
         run: |
           df -h
@@ -25,25 +38,34 @@ jobs:
           df -h; free -m; nproc
       - name: Fetch Vanadium
         run: |
-          git clone --depth 1 https://github.com/GrapheneOS/Vanadium.git vanadium
-          cd vanadium && git fetch --tags --depth 1 && git checkout $(git tag | sort -V | tail -n1) && git describe --tags
+          TAG=$(git ls-remote --tags https://github.com/GrapheneOS/Vanadium.git | awk '{print $2}' | sed 's#refs/tags/##' | grep -v '\^{}' | sort -V | tail -n1)
+          echo "TAG=$TAG"
+          test -n "$TAG"
+          git clone --depth 1 --branch "$TAG" https://github.com/GrapheneOS/Vanadium.git vanadium
+          cd vanadium && git describe --tags
       - name: Build
         env:
           LOCAL_TEST_JKS: ${{ secrets.LOCAL_TEST_JKS }}
           STORE_TEST_JKS: ${{ secrets.STORE_TEST_JKS }}
         run: |
           echo "unix_time=$(date +%s)" >> $GITHUB_ENV
-          ./build.sh
-      - name: Sizes
-        if: always()
+          bash ./build.sh
+      - name: Verify artifacts
+        if: success()
         run: |
-          df -h; ls -lh chromium/src/out/release/ 2>/dev/null || true
-          find chromium/src/out/release -type f -exec sha256sum {} \; 2>/dev/null || true
+          find chromium/src/out/release -type f \( -name '*.apk' -o -name '*.aab' \) -printf '%p %s\n' | tee apk-list.txt
+          test -s apk-list.txt
+          find chromium/src/out/release -type f -iname '*universal*.apk' | grep -q .
+          find chromium/src/out/release -type f \( -name '*.apk' -o -name '*.aab' \) -exec sha256sum {} \;
+          df -h
       - name: Upload artifacts
-        if: always()
+        if: success()
         uses: actions/upload-artifact@v4
         with:
           name: titanium-${{ env.unix_time }}
-          path: chromium/src/out/release/*
-          if-no-files-found: warn
+          path: |
+            chromium/src/out/release/**/*.apk
+            chromium/src/out/release/**/*.aab
+            apk-list.txt
+          if-no-files-found: error
           retention-days: 14
