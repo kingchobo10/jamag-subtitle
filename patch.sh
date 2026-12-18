@@ -1,5 +1,19 @@
 #!/bin/bash
 
+if [ ! -d titanium ]; then
+    echo "Missing titanium directory: Vanadium main patches were not applied" >&2
+    exit 1
+fi
+for required_file in \
+    "$SCRIPT_DIR/extensions/dist/BUILD.gn" \
+    "$SCRIPT_DIR/extensions/dist/bundled.json" \
+    "$SCRIPT_DIR/extensions/dist/titanium.crx"; do
+    if [ ! -s "$required_file" ]; then
+        echo "Missing bundled extension file: $required_file" >&2
+        exit 1
+    fi
+done
+
 mkdir -p chrome/android/java/res_titanium_base
 cp $SCRIPT_DIR/res/drawable/themed_app_icon.xml chrome/android/java/res_titanium_base/drawable/themed_app_icon.xml
 for icon in $(find chrome/android/java/res_titanium_base -type f -name '*.png'); do convert $icon -fill navy -tint 36 $icon && $SCRIPT_DIR/res/icon.sh $icon; done
