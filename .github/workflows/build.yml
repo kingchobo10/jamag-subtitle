@@ -1,0 +1,49 @@
+name: build
+on:
+  push:
+    branches: [titanium-build]
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: 'Runner'
+        required: true
+        type: string
+        default: 'ubuntu-latest'
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ${{ github.event_name == 'workflow_dispatch' && inputs.runner || 'ubuntu-latest' }}
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v5
+      - name: Free disk
+        run: |
+          df -h
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/share/boost /opt/hostedtoolcache/CodeQL /usr/local/lib/node_modules 2>/dev/null || true
+          sudo apt-get clean || true
+          df -h; free -m; nproc
+      - name: Fetch Vanadium
+        run: |
+          git clone --depth 1 https://github.com/GrapheneOS/Vanadium.git vanadium
+          cd vanadium && git fetch --tags --depth 1 && git checkout $(git tag | sort -V | tail -n1) && git describe --tags
+      - name: Build
+        env:
+          LOCAL_TEST_JKS: ${{ secrets.LOCAL_TEST_JKS }}
+          STORE_TEST_JKS: ${{ secrets.STORE_TEST_JKS }}
+        run: |
+          echo "unix_time=$(date +%s)" >> $GITHUB_ENV
+          ./build.sh
+      - name: Sizes
+        if: always()
+        run: |
+          df -h; ls -lh chromium/src/out/release/ 2>/dev/null || true
+          find chromium/src/out/release -type f -exec sha256sum {} \; 2>/dev/null || true
+      - name: Upload artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: titanium-${{ env.unix_time }}
+          path: chromium/src/out/release/*
+          if-no-files-found: warn
+          retention-days: 14
